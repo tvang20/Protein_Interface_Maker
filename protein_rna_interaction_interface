@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+import sys
+import os
+import csv
+from Bio.PDB import MMCIFParser, PDBParser, NeighborSearch  # will be used later
+import pandas as pd
+import argparse
+
+
+# Parsers for later blocks
+pdb_parser = PDBParser(QUIET=True)
+cif_parser = MMCIFParser(QUIET=True)
+RNA_NT = ["A", "U", "G", "C"]                 # standard RNA
+DNA_NT = ["DA", "DT", "DG", "DC"]            # standard DNA
+AA_3 = [                                      # amino acids (3-letter codes)
+    "ALA","ARG","ASN","ASP","CYS","GLN","GLU","GLY","HIS","ILE",
+    "LEU","LYS","MET","PHE","PRO","SER","THR","TRP","TYR","VAL"]
+aa_three_to_one = {
+    "ALA":"A", "ARG":"R", "ASN":"N", "ASP":"D", "CYS":"C", "GLN":"Q",
+    "GLU":"E", "GLY":"G", "HIS":"H", "ILE":"I", "LEU":"L", "LYS":"K",
+    "MET":"M", "PHE":"F", "PRO":"P", "SER":"S", "THR":"T", "TRP":"W",
+    "TYR":"Y", "VAL":"V"
+}
+
+nt_three_to_one = {
+    "A":"A", "U":"U", "G":"G", "C":"C",
+    "DA":"A", "DT":"T", "DG":"G", "DC":"C"
+}
+MOD_NT = [
+    "02I","08Q","08T","0AD"," 0C","0DC","0DG","0DT"," 0G","0KL","0KX","0KZ","0L3","0L4","0L5","0L6","0L7","0OH","0OJ",
+    "0R5","0R6","0R8"," 0U","0UH","10C","125","126","127","12A","18M","18Q","1AP","1CC","1FC","1FZ","1GC","1MA","1MG",
+    "1RN","1RT","1SC","1TL","1TW","23G","23T","2AD","2AR","2AT","2AU","2BA","2BD","2BP","2BT","2BU","2DA","2DT","2EG",
+    "2FE","2FI","2GT","2IA","2L8","2LA","2LF","2MA","2MG","2MU","2NT","2OT","2PR","2ST","365","3AD","3AT","3AU","3AY",
+    "3D1","3DA","3ME","3TD","40A","40C","40G","40T","47C","4BD","4DG","4DU","4OC","4PC","4SC","4SU","574","5AA","5AT",
+    "5BU","5CF","5CG","5CM","5FC","5FU","5GP","5HC","5HT","5HU","5IC","5IU","5MC","5MU","5NC","5OC","5PC","5PY","5SE",
+    "5SI","5UA","63G","63H","64P","64T","6AP","6CF","6GO","6GU","6HA","6HC","6HG","6HT","6IA","6MA","6MP","6MZ","6OG",
+    "6PO","70U","7DA","7GU","7MG","84T","8AG","8AN","8BA","8DG","8FG","8MG","8OG","9DG","A1P","A23","A2F","A2L","A2M",
+    "A38","A3P","A40","A43","A44","A47","A5L","A5M","A5O","A66","A6A","A6C","A6G","A6U","A9Z","ABR","ABS","ACP","AD2",
+    "ADE","ADI","ADK","ADP","AET","AF2","AG9","AGD","AGS","AMO","AMP","ANG","ANP","ANZ","AP7","APC","APN"," AS","AT7",
+    "ATD","ATL","ATM","ATP","AVC","AZT","B7C","BA2","BGM","BGR","BLS","BOE","BRG","BRU","C2E","C2L","C2S","C31","C34",
+    "C36","C37","C38","C42","C43","C45","C46","C49","C4S","C5P","C66","C6G","CAR","CBR","CBV","CCC","CFL","CFZ","CG1",
+    " CH","CH1","CM0","CMP","CMR","CP1","CPN","CSG","CSL","CSM","CTG","CTP","CUD","CX2","CYT","D3N","D3T","D5M","DAD",
+    "DCM","DCP","DCT","DCZ","DDG","DDS","DDY","DG3","DG8","DGP","DGT"," DI","DJF","DNR","DOC","DTP"," DU","DUP","DUR",
+    "DUT","DUZ","DX4","DZ4","DZM","  E","E1X","EDA","EDC","EEM","EFG","EHG","EIT","EPE","F2A","F3A","F3H","F4H","F5H",
+    "F6H","FA2","FAG","FAX","FDG","FHA","FHG","FHU","FMG","FMU","FOX","FYA","G1C","G1M","G2C","G2L","G2M","G2P","G2S",
+    "G31","G36","G38","G46","G47","G48","G49","G7M","GAO","GBR","GCK","GCP","GDO","GDP","GF2","GFC","GFF","GFH","GFL",
+    "GFM","GGH","GH3","GMP","GMS","GMU","GN7","GNE","GNG","GNP","GOM","GPN","GRB","GRC"," GS","GSR","GSS","GSU","GTF",
+    "GTP","GUN","GX1","H2U","HEU","HGL","HMU","HN0","HN1","HPA","HXB","HXZ","  I"," IC"," IG","IGU","IMC","IPN"," IU",
+    "JDT","KAG","KIR","L8P","LCA","LCC","LCG","LGP","LHC","LKC","LLP","LMS","M1G","M2G","M5M","MA6","MA7","MAD","MAU",
+    "MCY","MDJ","MDK","MDQ","MDU","MDV","ME6","MFT","MG1","MGT","MIA","MMT","MNU","MRG","MSP","MTU","N2G","N5C","N5M",
+    "N6G","N6M","N79","NEA","NMS","NMT","NYM","O2C","O2G","OGX","OHU","OMC","OMG","OMU","ONE","OXG","  P","P2T","P2U",
+    "P5P","PBT","PDU","PGN","PGP","PLR","PPU","PPW","PPZ","PQ0","PQ1","PRF","PRN","PSD","PST","PSU"," PU","PUY","PVX",
+    "PYO","QBT","QSI","QUO","  R","RCE","RIA","RMP","RPC","RSP","RSQ","RUS","S2M","S4A","S4C","S4G","S6G","SAH","SAM",
+    " SC","SDG","SFG","SMP","SMT","SOS","SPT","SRA","SSA","SSJ","SSU","SUR","T23","T2S","T2T","T32","T38","T39","T3P",
+    "T41","T48","T49","T4S","T5O","T5S","T66","T6A","TAF","TCP","TCY","TDR","TDY","TED","TEP","TFE","TFF","TFO","TFT",
+    "TGP","THM","THP","THX","TLB","TLC","TLN","TM2","TMP","TNV","TP1","TPC","TPN","TSB","TSP"," TT","TTD","TTE","TTI",
+    "TTM","TTP","TX2","U2L","U31","U33","U34","U36","U37","U3H","U5P","U8U","UAR","UBB","UBD","UBI","UCL","UD5","UDP",
+    "UF2","UFP","UFR","UFT","UMP","UMS","UMX","UPC","UPE","UPG","UPS","UPV","UR3","URA","URI","URX","US1","US2","US3",
+    "US4","US5","USM","UTP","UVX","UZR","VAA","  X","XAD","XAE","XAL","XAN","XAR","XCL","XCR","XCT","XCY","XG4","XGA",
+    "XGL","XGR","XGU","XJS","XTF","XTH","XTL","XTR","XUA","XUG","  Y","YCO"," YG","YMP","YYG","  Z","ZAD","ZAN","ZBC",
+    "ZBU","ZCY","ZDU","ZGU","ZHP","ZP4","ZTH"]
+# -------------------------
+# Block 1: CLI + setup
+# -------------------------
+
+# Expect exactly 4 positional args:
+#  1) path to folder with PDB/mmCIF files
+#  2) name for subdirectory to store CSV files
+#  3) text file with pdb chain ids
+#  4) distance cutoff (float)
+def find_interacting_atoms(aa_chain_dict, nt_chain_dict, cutoff):
+    interacting_pairs = []
+    for aa_chain, aa_atoms in aa_chain_dict.items():
+        # Create a search tree for the atoms in the AA chain
+        search_tree = NeighborSearch(list(aa_atoms))
+        
+        for rna_chain, rna_atoms in nt_chain_dict.items():
+            # Check each atom in the RNA chain for neighbors in the AA chain
+            for rna_atom in rna_atoms:
+                # Get all AA atoms within the cutoff threshold of the current RNA atom
+                nearby_aa_atoms = search_tree.search(rna_atom.coord, float(cutoff))
+                
+                # For each nearby AA atom, add the pair [AA atom, RNA atom] to the results
+                for aa_atom in nearby_aa_atoms:
+                    interacting_pairs.append([aa_atom, rna_atom])
+                    
+    return interacting_pairs
+
+def get_parent_interaction_info(interacting_pairs):
+    formatted_interaction_pairs = []
+    for pair in interacting_pairs:
+        #Makes sure there is a pair
+        if len(pair) == 2:
+            formatted_pair = []
+            for atom in pair:
+                #gathering parent information for each atom
+                residue = atom.get_parent()
+                chain = residue.get_parent()
+                chain_id = chain.get_id()
+                res_name = residue.get_resname()
+                res_number = residue.get_id()[1]
+                formatted_detail = f"{chain_id}.{res_name}.{res_number}"
+                formatted_pair.append(formatted_detail)
+            # Append the formatted pair to the list
+            formatted_interaction_pairs.append(formatted_pair)
+    return formatted_interaction_pairs
+
+if __name__ == "__main__":
+
+    parser = argparse.ArgumentParser(description="To calculate Protein-RNA interace, you need to pass 4 parameters")
+    parser.add_argument("-d", "--directory_path", required=True, help="Path/to/PDB file directory")
+    parser.add_argument("-o", "--output_folder", required=True, help="Name of output folder to store CSV")
+    parser.add_argument("-i", "--input_path", required=True, help="path/to/Text with PDB chain IDs in LSV format")
+    parser.add_argument("-c", "--cutoff", required=True, help="Distance cutoff for considering interaction")
+
+    args = parser.parse_args()
+
+    structures_dir = args.directory_path
+    output_dir = os.path.join(structures_dir, args.output_folder)
+    chain_list_file = args.input_path
+    cutoff = float(args.cutoff)
+    os.makedirs(output_dir, exist_ok=True)
+# Validate structures directory
+    if not os.path.isdir(structures_dir):
+        print(f"Structures directory not found: {structures_dir}", file=sys.stderr)
+        sys.exit(1)
+
+    # Create output directory inside structures_dir
+    
+
+    protein_chains = []
+    if not os.path.isfile(chain_list_file):
+        print(f"Chain list file not found: {chain_list_file}", file=sys.stderr)
+        sys.exit(1)
+    with open(chain_list_file, "r") as f:
+        for line in f:
+            s = line.strip()
+            if len(s) == 5:
+                protein_chains.append(s)
+            elif len(s) > 0:
+                print(f"[WARNING] Skipping invalid entry (expected 5 chars): '{s}'", file=sys.stderr)
+
+    for item in protein_chains:
+        pdb_id = item[0:4]
+        my_chain_id = item[4]
+
+        pdb_path = os.path.join(structures_dir, f"{pdb_id}.pdb")
+        cif_path = os.path.join(structures_dir, f"{pdb_id}.cif")
+        if os.path.isfile(pdb_path):
+            try:
+                structure = pdb_parser.get_structure(pdb_id, pdb_path)
+            except Exception as e:
+                print(f"[WARN] Failed to parse PDB {pdb_id}: {e}", file=sys.stderr)
+                continue
+        elif os.path.isfile(cif_path):
+            try:
+                structure = cif_parser.get_structure(pdb_id, cif_path)
+            except Exception as e:
+                print(f"[WARN] Failed to parse CIF {pdb_id}: {e}", file=sys.stderr)
+                continue
+        else:
+            print(f"[WARNING] No structure file found for {pdb_id} (.pdb or .cif) in {structures_dir}", file=sys.stderr)
+            continue
+        nt_chain = []
+        my_aa_chain = []  # will hold chain objects for my_chain_id
+        nt_chain_dict = {}
+        aa_chain_dict = {}
+
+        for chain in structure.get_chains():
+            residues = [res for res in chain.get_residues() if res.id[0] == " " and res.get_resname().strip() != "HOH"]
+            
+            # Skip if chain has no residues
+            if len(residues) == 0:
+                continue
+
+            # If this chain is my protein chain, store it
+            if chain.get_id() == my_chain_id:
+                my_aa_chain.append(chain)
+                continue  # skip nucleotide check for this one
+
+            # Look at up to the first 3 residues for nucleotide check
+            check_residues = residues[:3]
+            is_nt_chain = True
+
+            for res in check_residues:
+                resname = res.get_resname()
+                if resname not in RNA_NT and resname not in DNA_NT and resname not in MOD_NT:
+                    is_nt_chain = False
+                    break
+
+            if is_nt_chain:
+                nt_chain.append(chain)
+        #loops through each rna chain and creates a dictionary using the chain.id as the key, and all atoms (except water atoms) as the values.
+        for chain in nt_chain:
+            rna_temp_dict = {}
+            rna_temp_atoms = [atom for res in chain.get_residues() if res.id[0] == " " and res.get_resname().strip() != "HOH" for atom in res.get_atoms()]
+
+            rna_temp_dict[chain] = rna_temp_atoms
+            nt_chain_dict.update(rna_temp_dict)
+        #loops through each rna chain and creates a dictionary using the chain.id as the key, and all atoms (except water atoms) as the values.
+        for chain in my_aa_chain:
+            aa_temp_dict = {}
+            aa_temp_atoms = [atom for res in chain.get_residues() if res.id[0] == " " and res.get_resname().strip() != "HOH" for atom in res.get_atoms()]
+
+            aa_temp_dict[chain] = aa_temp_atoms
+            aa_chain_dict.update(aa_temp_dict)
+
+        all_atom_interaction_output = find_interacting_atoms(aa_chain_dict, nt_chain_dict, cutoff)
+        #Output: [[<Atom NH1>, <Atom OP1>], [<Atom CB>, <Atom OP2>], [<Atom OH>, <Atom OP2>], [<Atom OE2>, <Atom O2'>]
+        
+        
+        total_inter_count = len(all_atom_interaction_output)
+
+        if total_inter_count >= 3:
+            interaction_data = []
+
+            for aa_atom, nt_atom in all_atom_interaction_output:
+                aa_res = aa_atom.get_parent()
+                nt_res = nt_atom.get_parent()
+                aa_chain = aa_res.get_parent()
+                nt_chain = nt_res.get_parent()
+
+                aa_resname = aa_res.get_resname()
+                nt_resname = nt_res.get_resname()
+                aa_resnum = aa_res.get_id()[1]
+                nt_resnum = nt_res.get_id()[1]
+                aa_chain_id = aa_chain.get_id()
+                nt_chain_id = nt_chain.get_id()
+
+                aa_1_letter = aa_three_to_one.get(aa_resname.strip(), "X")
+                nt_1_letter = nt_three_to_one.get(nt_resname.strip(), "N")  # fallback: "N" for unknown
+
+                pdb_chain_id = pdb_id+aa_chain_id
+                aa_detail = f"{aa_chain_id}.{aa_resname}.{aa_resnum}"
+                nt_detail = f"{nt_chain_id}.{nt_resname}.{nt_resnum}"
+                both_detail = f"('{aa_chain_id}.{aa_resname}.{aa_resnum}','{nt_chain_id}.{nt_resname}.{nt_resnum}')"
+
+                interaction_data.append({
+                    "pdb_id": pdb_id,
+                    "pdb_chain_id": pdb_chain_id,
+                    "aa_chain_id": aa_chain_id,
+                    "nt_chain_id": nt_chain_id,
+                    "aa_resname": aa_resname,
+                    "nt_resname": nt_resname,
+                    "aa_resnum": aa_resnum,
+                    "nt_resnum": nt_resnum,
+                    "aa_atom": aa_atom.get_name(),
+                    "nt_atom": nt_atom.get_name(),
+                    "distance": round(aa_atom - nt_atom, 3),
+                    "aa_detail": aa_detail,
+                    "nt_detail": nt_detail,
+                    "aa_1_letter": aa_1_letter,
+                    "nt_1_letter": nt_1_letter,
+                    "both_detail": both_detail
+                })
+
+            df = pd.DataFrame(interaction_data)
+            unique_residue_pairs = {
+                (
+                    row["pdb_id"],
+                    row["pdb_chain_id"],
+                    row["aa_chain_id"],
+                    row["aa_resname"],
+                    row["aa_1_letter"],
+                    row["aa_resnum"],
+                    row["aa_detail"],
+                    row["nt_chain_id"],
+                    row["nt_resname"],
+                    row["nt_resnum"],
+                    row["nt_detail"],
+                    row["both_detail"]
+                )
+                for row in interaction_data
+            }
+
+            # Convert to DataFrame
+            residue_df = pd.DataFrame(list(unique_residue_pairs), columns=[
+                "pdb_id","pdb_chain_id",
+                "aa_chain_id", "aa_resname","aa_1_letter","aa_resnum", "aa_detail",
+                "nt_chain_id", "nt_resname", "nt_resnum" , "nt_detail", "both_detail"
+            ])
+
+            # Optionally sort
+            residue_df = residue_df.sort_values(by=["pdb_id", "aa_chain_id", "aa_resnum"])
+            residue_df.to_csv(os.path.join(output_dir, f"{pdb_id + my_chain_id}_residue_contacts.csv"), index=False)
+
+
+
